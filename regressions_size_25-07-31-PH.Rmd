@@ -1,0 +1,387 @@
+---
+title: "growth_curve"
+output: html_document
+date: "2025-07-31"
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+## R Markdown
+
+
+```{r import libraries, load data, echo = FALSE}
+setwd("~/Marchantia/regressionExample/")
+library(emmeans)
+library(lme4)
+library(ggplot2)
+library(dplyr)
+library(viridis)
+
+theme_set(theme_bw(base_size = 10))
+update_geom_defaults("text", list(size = 1))
+
+# load data
+size_dat <- read.table("precision.csv",
+                  sep=",",
+                  header=TRUE)
+head(size_dat)
+size_dat$box <- factor(size_dat$box)
+size_dat$position <- factor(size_dat$position)
+
+```
+
+```{r clean}
+# sanity check/data cleaning
+size_dat <- subset(size_dat, box %in% c(1:16))
+
+table(size_dat$box)
+table(size_dat$position)
+
+size_dat$valid <- factor(size_dat$visual_insepction_run1)
+
+size_dat <- size_dat[size_dat$run_1 != 0, ]
+size_dat <- size_dat[size_dat$date != 20250627, ]
+```
+```{r assign genotype}
+
+size_dat$genotype <- size_dat$Genotype
+table(size_dat$genotype)
+
+```
+
+```{r assign treatments}
+
+size_dat$day <- ""
+size_dat$day[size_dat$box %in% c(1:8, 17)] <- "Short"
+size_dat$day[size_dat$box %in% c(9:16, 18)] <- "Long"
+
+size_dat$n.condition <- ""
+size_dat$n.condition[size_dat$box %in% c(1:4,9:12, 17, 18)] <- "High"
+size_dat$n.condition[size_dat$box %in% c(5:8,13:16)] <- "Low"
+
+size_dat$day <- factor(size_dat$day)
+size_dat$n.condition <- factor(size_dat$n.condition)
+size_dat$genotype <- factor(size_dat$genotype)
+
+size_dat$env <- factor(paste0(size_dat$day,"-", size_dat$n.condition))
+
+
+days <- c(1, 3, 8, 13, 17, 19, 24, 27, 31, 34, 38, 41)
+dates <- c(unique(size_dat$date))
+
+size_dat$days.old <- days[match(size_dat$date, dates)]
+
+size_dat$time.period <- ""
+size_dat$time.period[size_dat$days.old %in% c(1:10)] <- "1"
+size_dat$time.period[size_dat$days.old %in% c(11:20)] <- "2"
+size_dat$time.period[size_dat$days.old %in% c(21:30)] <- "3"
+size_dat$time.period[size_dat$days.old %in% c(31:40)] <- "4"
+
+with(size_dat, table(days.old, genotype))
+with(size_dat, table(time.period, genotype))
+
+size_dat <- size_dat[size_dat$time.period != 1, ]
+```
+
+```{r colour palette}
+
+all_genotypes <- unique(size_dat$genotype)
+palette <- c(
+"dodgerblue2", "#E31A1C", # red
+"green4",
+"mediumpurple",
+"#FF7F00", "gold1",
+"skyblue2", "#FB9A99", # lt pink
+"palegreen2",
+"plum4",
+"#FDBF6F", "khaki2",
+"maroon", "orchid2", "deeppink1", "cyan")
+names(palette) <- all_genotypes
+
+```
+
+```{r explore by plot}
+require(FieldSimR)
+qq_plot(size_dat$run_1)  + theme_bw()
+qq_plot(log10(size_dat$run_1))  + theme_bw()
+
+ggplot(size_dat, aes(x = days.old, y = run_1, colour = env)) + 
+  geom_jitter(width = 1, height = 0)   +
+  theme_bw()
+
+ggplot(size_dat, aes(x = days.old, y = run_1, colour = env)) + 
+  geom_jitter(width = 1, height = 0) +
+  scale_y_log10() +
+    labs(
+    title = "Marchantia Convex Hull Area",
+     y = expression(paste("Convex Hull Area (",mm^2,")")),
+     x = "Days of growth",
+    color = "Environment\nDay length - N condition"
+    )  + xlim(10,40) + theme_bw()
+
+ggplot(size_dat, aes(x = env, y = run_1)) + 
+  geom_boxplot() + theme_bw()
+ggsave("growth.png")
+
+```
+
+
+```{r presence of GxE}
+
+contrasts(size_dat$env)<-contr.sum(4)
+contrasts(size_dat$genotype)<-contr.sum(16)
+
+lme01 <- lmer(log10(run_1) ~ 0 + genotype + env + (1|days.old), data=size_dat, REML = FALSE)
+lme02 <- lmer(log10(run_1) ~ 0 + genotype + env +  genotype:env + (1|days.old), data=size_dat, REML = FALSE)
+lme03 <- lm(log10(run_1) ~ 0 + genotype + env +  genotype:env, data=size_dat, REML = FALSE)
+
+summary(lme01)
+summary(lme02)
+summary(lme03)
+
+anova(lme01)
+anova(lme02)
+
+anova(lme01, lme02)
+anova(lme02, lme03)
+
+library(MuMIn)
+r.squaredGLMM(lme01)
+r.squaredGLMM(lme02)
+
+plot(fitted(lme02), resid(lme02, type="pearson"))
+qqnorm(resid(lme02))
+qqline(resid(lme02))
+
+```
+```{r}
+
+emmean.1 <- emmeans(lme02, ~ genotype | env, type = "response")
+
+lme02_blue_df <- data.frame(emmean.1)
+
+ave_df <- data.frame(env = levels(size_dat$env),
+                     genotype = "average",
+                     emmean = with(lme02_blue_df, tapply(response, env, mean)))
+head(ave_df)
+results_df <- bind_rows(lme02_blue_df, ave_df)
+
+palette <- c(palette, "average" = "black")
+```
+
+```{r}
+#Visual GxE results
+
+ggplot() + 
+  geom_boxplot(aes(x = size_dat$env, y = size_dat$run_1)) + 
+  geom_line(aes(x=results_df$env, y=results_df$response, 
+                colour = results_df$genotype, group = results_df$genotype)) +
+  theme_bw() + scale_colour_manual(values = palette) + scale_y_log10()
+
+plot(emmean.1)
+```
+
+
+
+```{r Dynamic Stability 2}
+
+### Calculate environmental index
+
+time_slice_dynamic <- function(period) {
+  
+  time1 <- size_dat[size_dat$time.period == period, ]
+  
+  # emmeans for GxE
+  lme02 <- lmer(log10(run_1) ~ 0 + genotype + env +  genotype:env + (1|days.old), data=time1)
+  print(r.squaredGLMM(lme02))
+        
+  size_blue <- data.frame(emmeans(lme02, ~ genotype | env, type = "response"))
+  size_blue <- size_blue[1:3]
+  size_blue$time.period <- period
+  size_blue$emmean_scaled <- c(scale(size_blue$response, center = TRUE, scale = TRUE))
+  
+  ### Calculate environmental Index - centre EI
+  env_means <- aggregate(emmean_scaled ~ env, data = size_blue, FUN = mean)
+
+  env_means$EI <- scale(env_means$emmean_scaled, center = TRUE, scale = TRUE)
+  
+  size_blue <- merge(size_blue, env_means[, c("env","EI")], by = "env")
+  
+  ## Fit gen-wise regressions
+  dynamic_stability <- data.frame(
+  genotype = levels(size_blue$genotype),
+  slope = numeric(length = 16),
+  intercept = numeric(length = 16),
+  r_squared.scale = numeric(length = 16),
+  r_squared.rank = numeric(length = 16)
+  )  
+  
+  for (gen in levels(size_blue$genotype)) {
+    
+    gen_performance <- size_blue$emmean_scaled[size_blue$genotype == gen] #mean for each genotype
+    env_mean <- size_blue$EI[size_blue$genotype == gen] #Env index for each genotype
+    
+    # Regress genotype performance across env index values
+    fit <- lm(gen_performance~env_mean)
+    
+    dynamic_stability$time.period <- period
+    dynamic_stability$slope[dynamic_stability$genotype == gen] <- coef(fit)[2]
+    dynamic_stability$intercept[dynamic_stability$genotype == gen] <- coef(fit)[1]
+    dynamic_stability$r_squared.scale[dynamic_stability$genotype == gen] <- summary(fit)$r.squared
+    dynamic_stability$r_squared.rank[dynamic_stability$genotype == gen] <- 1-summary(fit)$r.squared
+  }
+  
+  p1 <- ggplot(size_blue, aes(x = EI, y = emmean_scaled, colour = genotype)) +
+  geom_jitter() +
+  geom_smooth(formula = y ~ x, method = "lm", se = FALSE) +
+    theme_bw(base_size = 10)
+  
+  
+  p2 <- ggplot(dynamic_stability, aes(x = intercept, y = slope)) +
+    scale_x_continuous() +
+    geom_hline(yintercept = 1, color = "red", linetype = 2) +
+    
+    ggrepel::geom_label_repel(data=dynamic_stability, 
+                              segment.color=NA, size = 3, label.padding = 0.2, point.size = 3,
+                              aes(intercept, slope, label=genotype, fill = genotype)) +
+    
+    geom_point(data=dynamic_stability, 
+               position=position_jitter(h=0.008, w=0.008), shape = 21, color = "black", size = 2.5,
+               aes(intercept, slope, group=genotype, fill = genotype)) +
+    theme(legend.position="none")
+    
+  
+  return(list(FW_lines = p1,
+              FW_points = p2,
+              stability_table = dynamic_stability,
+              response_table = size_blue))
+  
+}
+
+```
+
+```{r run time slices}
+
+results <- list()
+day_range <- c("1-10", "11-20", "21-30", "31-40")
+stability_table <- matrix(ncol=6)
+colnames(stability_table)=c("genotype", 
+           "slope", 
+           "intercept", 
+           "r_squared.scale",
+           "r_squared.rank",
+           "time.period")
+response_table <- matrix(ncol=6)
+colnames(response_table) = c("env",
+           "genotype", 
+           "response",
+           "EI",
+           "time.period",
+           "emmean_scaled")
+
+for (n in c(2:4)) {
+  
+  results[[n]] <- time_slice_dynamic(period = toString(n))
+  
+  stability_title = sprintf("Days Since Sowing: %s",day_range[n])
+  gxe_title = sprintf("BLUE by Environment Days of Growth %s",day_range[n])
+  
+  gxe_dynamic <- results[[n]]$FW_lines + labs(title = gxe_title)
+  
+  stability_dynamic <- results[[n]]$FW_points + 
+    labs(title = "Finlay-Wilkinson Regression Parameters",
+         subtitle = stability_title) +
+    xlab("Regression Intercept") +
+    ylab("Regression Slope") + 
+    scale_fill_manual(values = palette) 
+    #ylim(0.4, 1.4) +
+    #xlim(-1,1)
+  
+  stability_table <- rbind(stability_table, results[[n]]$stability_table)
+  response_table <- rbind(response_table, results[[n]]$response_table)
+  
+  print(stability_dynamic)
+  dev.flush()
+  
+  
+}
+
+```
+
+```{r slope anova}
+
+stability_table <- na.omit(stability_table)
+response_table <- na.omit(response_table)
+
+stability_table <- stability_table[stability_table$time.period > 2, ]
+
+slope_anova <- aov(slope ~ genotype, data = stability_table)
+
+print(summary(slope_anova))
+
+slope_emmeans <- (emmeans(slope_anova, pairwise ~ genotype))
+plot(slope_emmeans)
+#print(data.frame(slope_emmeans$contrasts))
+#print(data.frame(slope_emmeans$emmeans))
+
+#stability_table %>%
+#  group_by(genotype) %>%
+#  summarise(conf.int = t.test(slope, mu = 1 )$conf.int) %>%
+#  ungroup()
+
+#stability_table %>%
+#  group_by(genotype) %>%
+#  summarise(p.value = t.test(slope, mu = 1 )$p.value) %>%
+#  ungroup()
+
+#estimate <- stability_table %>%
+#  group_by(genotype) %>%
+#  summarise(estimate = t.test(slope, mu = 1 )$estimate) %>%
+#  ungroup()
+
+
+sorted_r2 <- sort_by.data.frame(stability_table, stability_table$r_squared.rank)
+#print(subset(sorted_r2, sorted_r2$time.period != 1))
+```
+
+```{r}
+
+response_table$crossover <- response_table$genotype %in% c('BLK02', 'BLK03', 'BLK05', 'BLK06', 'BLK08', 'HB7', 'HB46')
+
+for (period in c(3:4)) {
+  
+  plot_df <- subset(response_table, time.period == period)
+  
+  data_ends <- plot_df[(plot_df$EI == max(plot_df$EI)) & (plot_df$crossover == TRUE), ]
+  
+  p3 <- ggplot() +
+  geom_point(data = plot_df,
+             aes(x = EI, y = response, group = genotype),
+             colour = "black", alpha = 0.1) +
+  geom_point(data = plot_df[plot_df$crossover==TRUE,], 
+             aes(x = EI, y = response, colour = genotype), alpha = 0.8) +
+  geom_line(data = plot_df,
+            aes(x = EI, y = response, group = genotype), 
+            colour = "black",
+            stat="smooth",method = "lm", formula = y ~ x, alpha = 0.1) +
+  geom_line(data = plot_df[plot_df$crossover==TRUE,], 
+             aes(x = EI, y = response, colour = genotype), alpha = 1, linewidth = 1,
+            stat="smooth",method = "lm", formula = y ~ x) +
+  labs(title = "Finlay-Wilkinson Reaction Norm",
+       subtitle = sprintf("Days Since Sowing: %s",day_range[period]),
+       color = "Genotype") +
+  xlab("Environmental Index") +
+  ylab(expression(paste("Convex Hull Area (",mm^2,")"))) +
+  scale_y_log10(expand = expansion(mult = c(-0.2,-0.2))) +
+  scale_colour_manual(values = palette) +
+  scale_alpha(guide = 'none')
+  
+  print(p3)
+  dev.flush()
+}
+
+```
+
+

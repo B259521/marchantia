@@ -1,0 +1,143 @@
+---
+title: "growth_curve"
+output: html_document
+date: "2025-07-31"
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+## R Markdown
+
+
+```{r import libraries, load data, echo = FALSE}
+setwd("~/Marchantia/regressionExample/")
+library(emmeans)
+library(lme4)
+library(ggplot2)
+library(robustbase)
+
+# load data
+val_dat <- read.table("validation.csv",
+                  sep=",",
+                  header=TRUE)
+head(val_dat)
+val_dat$box <- factor(val_dat$box)
+val_dat$position <- factor(val_dat$pot)
+```
+
+```{r clean}
+# sanity check/data cleaning
+val_dat <- subset(val_dat, box %in% c(1:16))
+table(val_dat$box)
+table(val_dat$position)
+```
+
+
+
+```{r assign treatments}
+
+val_dat$day <- ""
+val_dat$day[val_dat$box %in% c(1:8, 17)] <- "Short"
+val_dat$day[val_dat$box %in% c(9:16, 18)] <- "Long"
+
+val_dat$n.condition <- ""
+val_dat$n.condition[val_dat$box %in% c(1:4,9:12, 17, 18)] <- "High"
+val_dat$n.condition[val_dat$box %in% c(5:8,13:16)] <- "Low"
+
+val_dat$day <- factor(val_dat$day)
+val_dat$n.condition <- factor(val_dat$n.condition)
+val_dat$genotype <- factor(val_dat$genotype)
+
+val_dat$env <- factor(paste0(val_dat$day,"-", val_dat$n.condition))
+
+val_dat$days.old <- 1
+
+days <- c(1, 3, 8, 13, 17, 19, 24, 27, 31, 34, 38, 41)
+dates <- c(unique(val_dat$date))
+
+val_dat$days.old <- days[match(val_dat$date, dates)]
+val_dat$days.old <- factor(val_dat$days.old)
+
+with(val_dat, table(date, days.old))
+with(val_dat, table(env, days.old))
+```
+```{r stats validation data}
+val_dat_filtered <- val_dat[val_dat$test_area != 0, ]
+
+MAPE1 <- mean(abs((val_dat$val_area - val_dat$test_area) / val_dat$val_area) * 100, na.rm = TRUE)
+MAPE2 <- mean(abs((val_dat_filtered$val_area - val_dat_filtered$test_area) / val_dat_filtered$val_area) * 100, na.rm = TRUE)
+
+print("MAPE with/without zero measurements")
+print(c(MAPE1, MAPE2))
+
+for (condition in levels(val_dat_filtered$env)){
+  val <- val_dat_filtered$val_area[val_dat$env == condition]
+  test <- val_dat_filtered$test_area[val_dat$env == condition]
+  
+  print(c(condition, mean(abs((val - test) / val) * 100, na.rm = TRUE)))
+}
+
+for (geno in levels(val_dat_filtered$genotype)){
+  val <- val_dat_filtered$val_area[val_dat$genotype == geno]
+  test <- val_dat_filtered$test_area[val_dat$genotype == geno]
+  
+  print(c(geno, mean(abs((val - test) / val) * 100, na.rm = TRUE)))
+}
+```
+
+```{r test for difference}
+# Check normality
+# Check if differences are normally distributed
+difference <- val_dat_filtered$val_area - val_dat_filtered$test_area
+shapiro.test(difference)
+
+# Visual check
+hist(difference)
+qqline(difference)
+
+result <- wilcox.test(val_dat$val_area, val_dat$test_area, 
+                      paired = TRUE, conf.int = TRUE)
+print(result)
+
+```
+
+
+```{r plot validation data}
+
+
+ggplot(val_dat, aes(x = val_area, y = test_area, colour = env)) +
+  expand_limits(x = 0, y = 0) +
+  geom_abline(intercept = 0, slope = 1, colour = "black") +
+  geom_smooth(method = "lmrob", formula = y ~ x, color = "blue") +
+  geom_point() +
+  scale_x_log10() +
+  scale_y_log10() +
+  labs(title = "Automated Convex Hull Area Measurements vs. Manual Validation", 
+       y = "Automated convex hull area",
+       x = "Manual convex hull area ",
+       color = "Environment\nDay length - N condition")
+```
+
+```{r plot error rate}
+val_dat_filtered$Error.rate <- abs((val_dat_filtered$val_area - val_dat_filtered$test_area) / val_dat_filtered$val_area) * 100
+
+ggplot(val_dat_filtered, aes(x = env, y = Error.rate, colour = env)) +
+  geom_boxplot(outlier.shape = NA) +
+  geom_jitter(size=0.8, alpha=0.6, group = val_dat_filtered$env) +
+  labs(title = "Error Rate by Environment", 
+       y = "Percentage Error",
+       x = "\nEnvironment\nDay length - N condition",
+       color = "Environment\nDay length - N condition")
+
+ggplot(val_dat_filtered, aes(x = genotype, y = Error.rate, colour = env)) +
+  geom_boxplot(outlier.shape = NA) +
+  geom_jitter(size=0.8, alpha=0.6, 
+              group = val_dat_filtered$genotype) +
+  labs(title = "Error Rate by Genotype", 
+       y = "Percentage Error",
+       x = "\nGenotype",
+       color = "Environment")
+
+```
